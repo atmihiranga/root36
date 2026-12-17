@@ -24,6 +24,17 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !menu.hidden) setMenu(false); });
   window.addEventListener("resize", () => { if (window.innerWidth > 760 && !menu.hidden) setMenu(false); });
 
+  /* ---------- Logo: smooth scroll to top ---------- */
+  // #top is the fixed header, which browsers won't reliably scroll to, so do it in JS.
+  document.querySelectorAll('a[href="#top"]').forEach((link) => {
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (!menu.hidden) setMenu(false);
+      window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    });
+  });
+
   /* ---------- Rotating hero word ---------- */
   const words = [...document.querySelectorAll(".rotator__word")];
   if (words.length > 1 && !reduceMotion) {
