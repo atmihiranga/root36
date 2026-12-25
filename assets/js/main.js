@@ -332,10 +332,14 @@
       new IntersectionObserver(([e]) => { visible = e.isIntersecting; }).observe(stage);
     }
     const active = () => visible && !document.hidden;
+    // a visitor's real mouse over the orbit; while it's there, the story holds
+    const user = {in: false, x: 0, y: 0};
+    let orbiting = false;
+    const held = () => user.in && orbiting;
     const wait = (ms) => new Promise((done) => {
       let left = ms, last = performance.now();
       const tick = (now) => {
-        if (active()) left -= Math.min(now - last, 100);
+        if (active() && !held()) left -= Math.min(now - last, 100);
         last = now;
         if (left <= 0) done(); else requestAnimationFrame(tick);
       };
@@ -351,8 +355,10 @@
     if ("ResizeObserver" in window) new ResizeObserver(measure).observe(stage);
 
     /* orbit + cursor render loop (runs only while windows are out) */
-    let running = false, theta = -Math.PI / 2, omega = 0.16, focus = null;
+    let running = false, theta = -Math.PI / 2, omega = 0.16;
+    let autoFocus = null, hover = null, shownFocus = null, fakeOn = false;
     const cur = {x: 0, y: 0, target: null, press: 0};
+    wins.forEach((w) => { w.s = 1; w.tx = 0; w.ty = 0; w.z = 1; });
     let last = 0;
 
     const frame = (now) => {
@@ -361,7 +367,27 @@
       last = now;
       const cx = size / 2, cy = size / 2, rx = size * 0.4, ry = size * 0.31;
 
-      omega += ((focus ? 0.035 : 0.16) - omega) * (1 - Math.exp(-dt / 300));
+      // which window is under the visitor's mouse (the current one wins ties, so it doesn't flicker)
+      hover = null;
+      if (held()) {
+        let best = -1;
+        wins.forEach((w) => {
+          if (w.k < 0.6) return;
+          if (Math.abs(user.x - w.x) > (w.w * w.s) / 2 || Math.abs(user.y - w.y) > (w.h * w.s) / 2) return;
+          const score = w.z * 10 + w.depth + (w === hover ? 100 : 0);
+          if (score > best) { best = score; hover = w; }
+        });
+      }
+      const focus = held() ? hover : autoFocus;
+      if (focus !== shownFocus) {
+        if (shownFocus) shownFocus.el.classList.remove("is-focus");
+        if (focus) focus.el.classList.add("is-focus");
+        winsEl.classList.toggle("has-focus", !!focus);
+        shownFocus = focus;
+      }
+      visual.style.cursor = hover ? "pointer" : "";
+
+      omega += ((focus ? 0.035 : held() ? 0.07 : 0.16) - omega) * (1 - Math.exp(-dt / 300));
       if (active()) theta += omega * dt / 1000;
 
       wins.forEach((w, i) => {
@@ -377,12 +403,23 @@
         w.x = cx + Math.cos(a) * rx * w.k;
         w.y = cy + Math.sin(a) * ry * w.k;
         const s = (0.3 + 0.7 * Math.min(k, 1.05)) * (0.82 + 0.18 * depth) * (1 + 0.14 * w.f);
-        w.el.style.transform = `translate(${w.x - w.w / 2}px, ${w.y - w.h / 2}px) scale(${s})`;
+        // the hovered window leans toward the mouse
+        const q = 1 - Math.exp(-dt / 120);
+        const clamp = (v) => Math.max(-1, Math.min(1, v));
+        w.tx += ((w === hover ? clamp((user.x - w.x) / ((w.w * s) / 2)) : 0) - w.tx) * q;
+        w.ty += ((w === hover ? clamp((user.y - w.y) / ((w.h * s) / 2)) : 0) - w.ty) * q;
+        w.s = s; w.depth = depth;
+        w.z = focus === w ? 10 : k < 0.5 || Math.sin(a) < 0 ? 1 : 3;
+        w.el.style.transform = `translate(${w.x - w.w / 2 + w.tx * 4}px, ${w.y - w.h / 2 + w.ty * 4}px) perspective(900px) rotateX(${-w.ty * 7}deg) rotateY(${w.tx * 9}deg) scale(${s})`;
         w.el.style.opacity = Math.min(1, k * 1.4) * (0.72 + 0.28 * Math.max(depth, w.f));
-        w.el.style.zIndex = focus === w ? 10 : k < 0.5 || Math.sin(a) < 0 ? 1 : 3;
+        w.el.style.zIndex = w.z;
       });
 
-      if (cur.target) {
+      // hand-off: the demo cursor rides along under the real one, hidden, so it
+      // reappears right where the visitor's mouse leaves
+      if (held()) { cur.x = user.x; cur.y = user.y; }
+      pointer.classList.toggle("is-on", fakeOn && !held());
+      if (cur.target && !held()) {
         const t = cur.target();
         const q = 1 - Math.exp(-dt / 150);
         cur.x += (t.x - cur.x) * q;
@@ -453,7 +490,7 @@
     const STAGGER = 70;
 
     // cube rotation, driven here so it can start and stop smoothly
-    const cube = {on: false, y: 0, v: 0, mode: "in", t0: 0, y0: 0, last: 0};
+    const cube = {on: false, y: 0, v: 0, mode: "in", t0: 0, y0: 0, last: 0, lx: 0, ly: 0};
     const cubeTick = (now) => {
       if (!cube.on) return;
       const dt = Math.min(now - cube.last, 50);
@@ -468,7 +505,11 @@
         const t = Math.min(now - cube.t0, FLY);
         cube.y = cube.y0 + SPIN * (t - (t * t) / (2 * FLY));
       }
-      cubeEl.style.transform = `rotateX(${TILT}deg) rotateY(${cube.y}deg)`;
+      // lean toward the visitor's mouse (only while orbiting; zero by the time the faces fly)
+      const lean = 1 - Math.exp(-dt / 300);
+      cube.lx += ((held() ? ((user.y - size / 2) / size) * -18 : 0) - cube.lx) * lean;
+      cube.ly += ((held() ? ((user.x - size / 2) / size) * 24 : 0) - cube.ly) * lean;
+      cubeEl.style.transform = `rotateX(${TILT + cube.lx}deg) rotateY(${cube.y + cube.ly}deg)`;
       requestAnimationFrame(cubeTick);
     };
 
@@ -527,6 +568,7 @@
     const morphIn = async () => {
       // the cube coasts to a stop; aim each face at its tile for where the cube will end up
       cube.mode = "out";
+      cube.lx = 0; cube.ly = 0; // already ~0; exact, so the faces land on the tiles
       cube.y0 = cube.y;
       cube.t0 = performance.now();
       const yEnd = cube.y + (SPIN * FLY) / 2;
@@ -570,11 +612,8 @@
       cur.target = () => ({x: w.x + ox * w.w, y: w.y + oy * w.h});
       await wait(950);
       click();
-      focus = w;
-      winsEl.classList.add("has-focus");
-      w.el.classList.add("is-focus");
+      autoFocus = w;
       await wait(1600);
-      w.el.classList.remove("is-focus");
     };
 
     const shuffle = (arr) => {
@@ -586,6 +625,29 @@
       return a;
     };
 
+    const visual = stage.closest(".hero__visual") || stage;
+    const cards = [...document.querySelectorAll("#services .card")];
+    const track = (e) => {
+      if (e.pointerType === "touch") return;
+      const r = stage.getBoundingClientRect();
+      user.x = e.clientX - r.left;
+      user.y = e.clientY - r.top;
+      user.in = true;
+    };
+    visual.addEventListener("pointermove", track);
+    visual.addEventListener("pointerenter", track);
+    visual.addEventListener("pointerleave", () => { user.in = false; });
+    visual.addEventListener("click", () => {
+      if (!held() || !hover) return;
+      const ring = document.createElement("span");
+      ring.className = "click-ring";
+      ring.style.transform = `translate(${user.x}px, ${user.y}px)`;
+      ring.addEventListener("animationend", () => ring.remove());
+      stage.appendChild(ring);
+      const card = cards[wins.indexOf(hover)];
+      if (card) setTimeout(() => card.scrollIntoView({behavior: "smooth", block: "center"}), 250);
+    });
+
     const loop = async () => {
       for (;;) {
         await wait(4200);           // 1. the 6x6 grid as it is today
@@ -593,16 +655,17 @@
         startLoop();
         pulse();
         await tweenWins(1, 1000, 90); // 3. windows fly out and orbit
+        orbiting = true;
         cur.x = size * 0.92; cur.y = size * 1.02; // 4. cursor enters, bottom right
         cur.target = () => ({x: size * 0.78, y: size * 0.86});
-        pointer.classList.add("is-on");
+        fakeOn = true;
         await wait(500);
         for (const w of shuffle(wins).slice(0, 3)) await visit(w);
-        focus = null;
-        winsEl.classList.remove("has-focus");
+        autoFocus = null;
         cur.target = () => ({x: size * 0.95, y: size * 1.05});
-        pointer.classList.remove("is-on");
+        fakeOn = false;
         await wait(500);
+        orbiting = false;
         await tweenWins(0, 750, 70); // 5. windows return to the cube
         pulse();
         await wait(250);
