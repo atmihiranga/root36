@@ -548,14 +548,14 @@ p { margin: 0 0 1em; }
 /* ---------- Footer ---------- */
 .footer { padding: 60px 0 40px; }
 .footer__inner {
-  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 20px 40px;
+  display: grid; grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 20px;
   border-top: 1px solid var(--line); padding-top: 40px;
 }
 .footer__tag { margin: 0; color: var(--muted); }
-.footer__links { display: flex; gap: 24px; flex-wrap: wrap; }
+.footer__links { display: flex; justify-content: center; gap: 12px 24px; flex-wrap: wrap; }
 .footer__links a { color: var(--muted); font-size: 15px; transition: color 0.2s; }
 .footer__links a:hover { color: var(--brand); }
-.footer__copy { grid-column: 1 / -1; color: #66667f; font-size: 14px; margin: 10px 0 0; }
+.footer__copy { color: #66667f; font-size: 14px; margin: 10px 0 0; }
 
 /* ---------- Reveal on scroll ---------- */
 .reveal { opacity: 0; transform: translateY(40px); transition: opacity 0.9s var(--ease), transform 0.9s var(--ease); }
@@ -587,7 +587,6 @@ p { margin: 0 0 1em; }
   .values { grid-template-columns: 1fr; }
   .steps { grid-template-columns: 1fr; }
   .form__row { grid-template-columns: 1fr; }
-  .footer__inner { grid-template-columns: 1fr; }
   .hero__badge { font-size: 15px; left: 4px; }
   .who { padding: 22px; }
   .card { padding: 26px; }
