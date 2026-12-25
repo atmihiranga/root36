@@ -45,262 +45,57 @@
     });
   });
 
-  /* ---------- Rotating hero word: pixel morph ---------- */
+  /* ---------- Rotating hero word: light sweep ---------- */
   // The real words stay in the DOM (SEO, screen readers, no-JS fallback).
-  // Each word is drawn crisply into an offscreen canvas and cut into small square
-  // tiles. The tiles of the old word burst into a cloud and the tiles of the next
-  // word fly in from it. Tiles butt edge to edge, so at rest they rebuild the exact
-  // text: the swap between text and canvas is invisible at both ends.
+  // A soft white band passes across the word, clipped to the text. The band sits
+  // at the same spot for both words (they share a left edge) and doubles as a
+  // soft wipe: the old word shows to its right, the new word to its left. So the
+  // word never blanks out, the two never overlap, and it stays readable.
   const rotator = document.querySelector(".rotator");
   const words = rotator ? [...rotator.querySelectorAll(".rotator__word")] : [];
   if (words.length > 1 && !reduceMotion) {
-    const HOLD = 2000; // ms a word rests as crisp text
-    const MORPH = 1700; // ms for explode + regroup
-    const WAVE = 0.18; // left-to-right stagger, as a fraction of MORPH
-    const JITTER = 0.04; // random extra stagger per tile
-    const SPLIT = 0.45; // share of each tile's flight spent bursting out (rest: flying in)
+    const HOLD = 2800;  // ms a word rests
+    const SWEEP = 1100; // ms for the band to cross
+    const ease = (t) => -(Math.cos(Math.PI * t) - 1) / 2;
+    const park = () => rotator.style.setProperty("--x", "-9999px");
+    rotator.classList.add("is-sweep");
+    park();
 
-    const canvas = document.createElement("canvas");
-    canvas.className = "rotator__canvas";
-    canvas.setAttribute("aria-hidden", "true");
-    rotator.appendChild(canvas);
-    rotator.classList.add("is-pixel");
-    const ctx = canvas.getContext("2d");
+    let index = 0, onScreen = true;
 
-    let index = 0,
-      running = false,
-      needLayout = false,
-      onScreen = true;
-    let cssW = 0,
-      cssH = 0,
-      bleedX = 0,
-      bleedY = 0,
-      boxW = 0,
-      boxH = 0;
-    let gap = 4; // tile size, CSS px
-    let D = 1; // integer backing-store scale, so tiles land on whole device pixels
-    const cache = new Map();
-    const mobile = window.matchMedia("(max-width: 760px)"); // matches the CSS breakpoint
-
-    const easeOut = (t) => 1 - Math.pow(1 - t, 3);
-    const easeInOut = (t) =>
-      t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-    const clamp01 = (t) => (t < 0 ? 0 : t > 1 ? 1 : t);
-
-    const layout = () => {
-      const r = rotator.getBoundingClientRect();
+    const sweep = (from, to) => new Promise((done) => {
       const fs = parseFloat(getComputedStyle(rotator).fontSize);
-      boxW = r.width;
-      boxH = r.height;
-      bleedX = Math.round(fs * 0.9);
-      bleedY = Math.round(fs * 0.8);
-      cssW = Math.ceil(boxW + bleedX * 2);
-      cssH = Math.ceil(boxH + bleedY * 2);
-      D = Math.max(1, Math.min(2, Math.round(window.devicePixelRatio || 1)));
-      Object.assign(canvas.style, {
-        left: `${-bleedX}px`,
-        top: `${-bleedY}px`,
-        width: `${cssW}px`,
-        height: `${cssH}px`,
-      });
-      canvas.width = cssW * D;
-      canvas.height = cssH * D;
-      ctx.setTransform(D, 0, 0, D, 0, 0);
-      // chunky tiles read as pixels rather than fine noise; phones get 3x bigger
-      // tiles again (about a ninth as many)
-      const base = Math.max(4, Math.round(fs / 13));
-      gap = mobile.matches ? base * 1.5 : base;
-      cache.clear();
-    };
-
-    // Draw a word, in its own colour, exactly where its span sits; list every
-    // grid cell that holds any ink (edge cells included, so anti-aliasing survives).
-    const sample = (i) => {
-      if (cache.has(i)) return cache.get(i);
-      const el = words[i];
-      const cs = getComputedStyle(el);
-      const rr = rotator.getBoundingClientRect();
-      const er = el.getBoundingClientRect();
-      const img = document.createElement("canvas");
-      img.width = cssW * D;
-      img.height = cssH * D;
-      const g = img.getContext("2d", {willReadFrequently: true});
-      g.setTransform(D, 0, 0, D, 0, 0);
-      g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-      if ("letterSpacing" in g) g.letterSpacing = cs.letterSpacing;
-      g.textBaseline = "alphabetic";
-      const text = el.textContent.trim();
-      const m = g.measureText(text);
-      const asc = m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent;
-      const desc = m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent;
-      const x = er.left - rr.left + bleedX;
-      const y = er.top - rr.top + bleedY + (er.height - (asc + desc)) / 2 + asc;
-      g.fillStyle = cs.color;
-      g.fillText(text, x, y);
-
-      const W = img.width,
-        H = img.height,
-        cell = gap * D;
-      const cols = Math.ceil(W / cell);
-      const ink = new Uint8Array(cols * Math.ceil(H / cell));
-      const data = g.getImageData(0, 0, W, H).data;
-      for (let py = 0; py < H; py++) {
-        const row = ((py / cell) | 0) * cols;
-        for (let px = 0; px < W; px++) {
-          if (data[(py * W + px) * 4 + 3]) ink[row + ((px / cell) | 0)] = 1;
-        }
-      }
-      const pts = [];
-      for (let c = 0; c < ink.length; c++) {
-        if (ink[c]) pts.push((c % cols) * gap, ((c / cols) | 0) * gap);
-      }
-      const out = {img, pts};
-      cache.set(i, out);
-      return out;
-    };
-
-    const shuffled = (n) => {
-      const a = Array.from({length: n}, (_, k) => k);
-      for (let k = n - 1; k > 0; k--) {
-        const j = (Math.random() * (k + 1)) | 0;
-        [a[k], a[j]] = [a[j], a[k]];
-      }
-      return a;
-    };
-
-    const morph = (from, to, done) => {
-      const A = sample(from),
-        B = sample(to);
-      const na = A.pts.length / 2,
-        nb = B.pts.length / 2;
-      if (!na || !nb) {
-        done();
-        return;
-      }
-      // One particle per tile of the bigger word. The smaller word's tiles get
-      // reused; those extra copies fade in (or out) so no cell is ever drawn twice
-      // at rest, which would double the alpha on anti-aliased edges.
-      const n = Math.max(na, nb);
-      const ia = shuffled(na),
-        ib = shuffled(nb);
-      const P = new Float32Array(n * 7); // start xy, cloud xy, end xy, delay
-      const midX = bleedX + boxW / 2,
-        midY = bleedY + boxH / 2;
-      const rx = boxW / 2 + bleedX * 0.7,
-        ry = boxH / 2 + bleedY * 0.7;
-      for (let k = 0; k < n; k++) {
-        const a = ia[k % na] * 2,
-          b = ib[k % nb] * 2;
-        const sx = A.pts[a],
-          sy = A.pts[a + 1],
-          ex = B.pts[b],
-          ey = B.pts[b + 1];
-        const ang = Math.random() * Math.PI * 2;
-        const d = Math.sqrt(Math.random());
-        const o = k * 7;
-        P[o] = sx;
-        P[o + 1] = sy;
-        P[o + 2] = midX + Math.cos(ang) * d * rx;
-        P[o + 3] = midY + Math.sin(ang) * d * ry;
-        P[o + 4] = ex;
-        P[o + 5] = ey;
-        P[o + 6] =
-          clamp01((sx - bleedX) / (boxW || 1)) * WAVE + Math.random() * JITTER;
-      }
-
-      const src = gap * D;
-      const span = 1 - WAVE - JITTER;
+      const x0 = -fs, x1 = Math.max(words[from].offsetWidth, words[to].offsetWidth) + fs;
+      rotator.style.setProperty("--x", `${x0}px`);
+      words[from].classList.add("is-old");
+      words[to].classList.add("is-new");
+      rotator.classList.add("is-sweeping");
       const t0 = performance.now();
-
       const frame = (now) => {
-        const t = (now - t0) / MORPH;
-        ctx.clearRect(0, 0, cssW, cssH);
-
-        for (let k = 0; k < n; k++) {
-          const o = k * 7;
-          const p = clamp01((t - P[o + 6]) / span);
-          let x,
-            y,
-            img,
-            tx,
-            ty,
-            alpha = 1;
-          if (p < SPLIT) {
-            const q = easeOut(p / SPLIT);
-            x = P[o] + (P[o + 2] - P[o]) * q;
-            y = P[o + 1] + (P[o + 3] - P[o + 1]) * q;
-            img = A.img;
-            tx = P[o];
-            ty = P[o + 1];
-            if (k >= na) alpha = clamp01(p / (SPLIT * 0.6));
-          } else {
-            const q = easeInOut((p - SPLIT) / (1 - SPLIT));
-            x = P[o + 2] + (P[o + 4] - P[o + 2]) * q;
-            y = P[o + 3] + (P[o + 5] - P[o + 3]) * q;
-            img = B.img;
-            tx = P[o + 4];
-            ty = P[o + 5];
-            if (k >= nb) alpha = 1 - clamp01((p - 0.7) / 0.3);
-          }
-          if (alpha <= 0) continue;
-          // tiles shrink while airborne, opening gaps that read as a pixel cloud;
-          // at rest they are full size and tile seamlessly
-          const s = gap * (1 - 0.45 * Math.sin(Math.PI * p));
-          const off = (gap - s) / 2;
-          ctx.globalAlpha = alpha;
-          ctx.drawImage(img, tx * D, ty * D, src, src, x + off, y + off, s, s);
-        }
-        ctx.globalAlpha = 1;
-
-        if (t < 1) {
-          // first frame: the canvas now shows the old word exactly, so hide the text
-          if (words[from].classList.contains("is-active"))
-            words[from].classList.remove("is-active");
-          requestAnimationFrame(frame);
-        } else {
-          // every tile has landed: show the real text and clear in the same frame
-          words[to].classList.add("is-active");
-          ctx.clearRect(0, 0, cssW, cssH);
-          done();
-        }
+        const p = Math.min(1, (now - t0) / SWEEP);
+        rotator.style.setProperty("--x", `${x0 + (x1 - x0) * ease(p)}px`);
+        if (p < 1) { requestAnimationFrame(frame); return; }
+        words[from].classList.remove("is-active", "is-old");
+        words[to].classList.remove("is-new");
+        words[to].classList.add("is-active");
+        rotator.classList.remove("is-sweeping");
+        park();
+        done();
       };
       requestAnimationFrame(frame);
-    };
+    });
 
-    const next = () => {
-      if (!onScreen || document.hidden) {
-        setTimeout(next, 500);
-        return;
-      }
-      running = true;
+    const next = async () => {
+      if (!onScreen || document.hidden) { setTimeout(next, 500); return; }
       const from = index;
       index = (index + 1) % words.length;
-      morph(from, index, () => {
-        running = false;
-        if (needLayout) {
-          needLayout = false;
-          layout();
-        }
-        setTimeout(next, HOLD);
-      });
+      await sweep(from, index);
+      setTimeout(next, HOLD);
     };
-
-    let resizeTimer;
-    window.addEventListener("resize", () => {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => {
-        if (!running) layout();
-        else needLayout = true;
-      }, 150);
-    });
     if ("IntersectionObserver" in window) {
-      new IntersectionObserver(([e]) => {
-        onScreen = e.isIntersecting;
-      }).observe(rotator);
+      new IntersectionObserver(([e]) => { onScreen = e.isIntersecting; }).observe(rotator);
     }
-
     (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
-      layout();
       setTimeout(next, HOLD);
     });
   }
