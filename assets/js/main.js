@@ -62,6 +62,7 @@
     let gap = 3; // tile size, CSS px
     let D = 1;   // integer backing-store scale, so tiles land on whole device pixels
     const cache = new Map();
+    const mobile = window.matchMedia("(max-width: 760px)"); // matches the CSS breakpoint
 
     const easeOut = (t) => 1 - Math.pow(1 - t, 3);
     const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -82,7 +83,11 @@
       canvas.width = cssW * D;
       canvas.height = cssH * D;
       ctx.setTransform(D, 0, 0, D, 0, 0);
-      gap = Math.max(2, Math.round(fs / 26));
+      // phones: double-size tiles (about a quarter as many), so the cloud reads as
+      // chunky pixels rather than fine noise on small, dense screens
+      gap = mobile.matches
+        ? Math.max(4, Math.round(fs / 13))
+        : Math.max(2, Math.round(fs / 26));
       cache.clear();
     };
 
