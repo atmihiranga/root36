@@ -454,7 +454,7 @@
       cur.press = performance.now() + 160;
       const ring = document.createElement("span");
       ring.className = "click-ring";
-      ring.style.transform = `translate(${cur.x}px, ${cur.y}px)`;
+      ring.style.left = `${cur.x}px`; ring.style.top = `${cur.y}px`;
       ring.addEventListener("animationend", () => ring.remove());
       stage.appendChild(ring);
     };
@@ -641,17 +641,31 @@
       if (!held() || !hover) return;
       const ring = document.createElement("span");
       ring.className = "click-ring";
-      ring.style.transform = `translate(${user.x}px, ${user.y}px)`;
+      ring.style.left = `${user.x}px`; ring.style.top = `${user.y}px`;
       ring.addEventListener("animationend", () => ring.remove());
       stage.appendChild(ring);
       const card = cards[wins.indexOf(hover)];
       if (card) setTimeout(() => card.scrollIntoView({behavior: "smooth", block: "center"}), 250);
     });
 
+    /* "Design · Code · Growth" badge: wiped off while the cube and windows are out */
+    const badge = stage.closest(".hero__visual")?.querySelector(".hero__badge");
+    const wipeBadge = (show) => {
+      if (!badge) return;
+      const shown = "inset(0 0% 0 0 round 18px)", hidden = "inset(0 100% 0 0 round 18px)";
+      badge.getAnimations().filter((a) => a.id === "wipe").forEach((a) => a.cancel());
+      const anim = badge.animate(
+        {clipPath: show ? [hidden, shown] : [shown, hidden]},
+        {duration: 500, easing: "cubic-bezier(.65,0,.35,1)", fill: "forwards"},
+      );
+      anim.id = "wipe";
+    };
+
     const loop = async () => {
       for (;;) {
         await wait(4200);           // 1. the 6x6 grid as it is today
         await morphOut();           // 2. diagonal tiles merge into the glass cube
+        wipeBadge(false);           //    badge wipes away, right to left
         startLoop();
         pulse();
         await tweenWins(1, 1000, 90); // 3. windows fly out and orbit
@@ -671,6 +685,7 @@
         await wait(250);
         running = false;
         await morphIn();            // 6. cube splits back into the tiles
+        wipeBadge(true);            //    badge wipes back in, left to right
       }
     };
 
